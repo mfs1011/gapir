@@ -1,0 +1,797 @@
+{
+  "info": {
+    "name": "gapir TTS API",
+    "description": "# gapir TTS API\n\nO'zbekcha matnni ovozga aylantiradi (Gapiring modeli, o'z serverimizda). Natija: **WAV, 24 kHz, mono, 16-bit**.\n\n**Base URL:** `https://tts.kamgapir.uz`\n\n## Kirish (auth)\nHar so'rovda kalit kerak (`/health`dan tashqari):\n```\nAuthorization: Bearer <kalit>\n```\nyoki `X-API-Key: <kalit>`. Kalitni server egasi beradi. Collection'da `apiKey` o'zgaruvchisiga yozing (*Current value*ga — u bulutga sinxronlanmaydi).\n\n## Endpointlar\n| Metod | Yo'l | Vazifa |\n|---|---|---|\n| GET | `/health` | server holati (kalitsiz) |\n| GET | `/v1/roles` | ovozlar, rollar va ohanglar ro'yxati |\n| POST | `/v1/tts` | matn → WAV |\n\n## Ovoz parametrlari\n- **voice:** `f1` (ayol), `m1` (erkak)\n- **role → manner:**\n  - `assistant`: neutral, warm, cheerful, empathetic, calm, dictation, soothing\n  - `operator`: neutral, warm, cheerful, empathetic, calm, dictation, persuasive, brisk\n  - `emotional`: angry, upset, irritated, worried, tired, sceptical, confused, hurried, joking, grateful, curious, friendly, calm, elderly\n- `role` yozilmasa, `manner`ga qarab o'zi tanlanadi.\n- Matn ichida teglar: `[laugh]`, `[pause]`, `[breath]`, `[sigh]`.\n- Kirill matn avtomatik lotinga o'giriladi.\n\n## Xatolar\nJSON: `{\"error\": \"...\"}` (o'zbekcha).\n\n| Kod | Sabab |\n|---|---|\n| 400 | matn bo'sh/uzun (2000 belgidan ko'p), voice/role/manner noto'g'ri, JSON xato |\n| 401 | kalit yo'q yoki noto'g'ri |\n| 413 | so'rov juda katta |\n| 429 | bitta IP'dan daqiqasiga 30 tadan ko'p so'rov |\n| 503 | navbat to'la (8 ta), keyinroq urinib ko'ring |\n\n## Tezlik\nHozirgi server ~real vaqtda ishlaydi: 5 soniyalik ovoz ~5 soniyada tayyor bo'ladi. So'rovlar navbat bilan bajariladi. Qisqa matnlar uchun mos.\n\n## Litsenziya\nGapiring by Gapi (https://gapi.uz), an adaptation of Kyutai Pocket TTS (https://huggingface.co/kyutai/pocket-tts), CC BY 4.0. Ovozni ishlatgan joyda shu yozuvni ko'rsating.\n",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://tts.kamgapir.uz"
+    },
+    {
+      "key": "apiKey",
+      "value": "",
+      "description": "Kalitni Current value'ga yozing"
+    }
+  ],
+  "item": [
+    {
+      "name": "Server",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Server ishlayaptimi va qaysi modellar yuklangan. Kalit kerak emas.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/health",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "health"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"ok\": true, \"models\": [\"edge\"]}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ok\", () => pm.expect(pm.response.json().ok).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Roles",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/roles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "roles"
+              ]
+            },
+            "description": "Ovozlar, modellar va har bir rol uchun ohanglar ro'yxati."
+          },
+          "response": [
+            {
+              "name": "OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/roles",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "roles"
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"voices\": [\n    \"f1\",\n    \"m1\"\n  ],\n  \"models\": [\n    \"edge\"\n  ],\n  \"roles\": {\n    \"operator\": [\n      \"neutral\",\n      \"warm\",\n      \"cheerful\",\n      \"empathetic\",\n      \"calm\",\n      \"dictation\",\n      \"persuasive\",\n      \"brisk\"\n    ],\n    \"assistant\": [\n      \"neutral\",\n      \"warm\",\n      \"cheerful\",\n      \"empathetic\",\n      \"calm\",\n      \"dictation\",\n      \"soothing\"\n    ],\n    \"emotional\": [\n      \"angry\",\n      \"upset\",\n      \"irritated\",\n      \"worried\",\n      \"tired\",\n      \"sceptical\",\n      \"confused\",\n      \"hurried\",\n      \"joking\",\n      \"grateful\",\n      \"curious\",\n      \"friendly\",\n      \"calm\",\n      \"elderly\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "401 kalitsiz",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/roles",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "roles"
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"error\": \"API kalit noto'g'ri yoki yo'q\"}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"roles bor\", () => pm.expect(pm.response.json().roles).to.have.property(\"assistant\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "TTS",
+      "description": "Matnni ovozga aylantiradi.\n\n**Body (JSON):**\n| Maydon | Turi | Majburiy | Standart | Izoh |\n|---|---|---|---|---|\n| `text` | string | ✅ | — | o'zbekcha matn, ≤ 2000 belgi |\n| `voice` | string | | `f1` | `f1` / `m1` |\n| `manner` | string | | `neutral` | ohang (ro'yxat: `GET /v1/roles`) |\n| `role` | string | | ohangdan | `assistant` / `operator` / `emotional` |\n| `seed` | integer | | `0` | bir xil matnni boshqacha o'qitish |\n| `model` | string | | `edge` | hozircha faqat `edge` |\n\n**Javob 200:** `audio/wav` (24 kHz, mono, 16-bit). Header'lar: `X-Audio-Seconds` (ovoz uzunligi), `X-Synth-Seconds` (yaratish vaqti).\n\nPostman'da javob oynasida ovozni eshitish mumkin. Faylga saqlash: **Save response → Save to a file**.",
+      "item": [
+        {
+          "name": "Oddiy (faqat matn)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "Matnni ovozga aylantiradi.\n\n**Body (JSON):**\n| Maydon | Turi | Majburiy | Standart | Izoh |\n|---|---|---|---|---|\n| `text` | string | ✅ | — | o'zbekcha matn, ≤ 2000 belgi |\n| `voice` | string | | `f1` | `f1` / `m1` |\n| `manner` | string | | `neutral` | ohang (ro'yxat: `GET /v1/roles`) |\n| `role` | string | | ohangdan | `assistant` / `operator` / `emotional` |\n| `seed` | integer | | `0` | bir xil matnni boshqacha o'qitish |\n| `model` | string | | `edge` | hozircha faqat `edge` |\n\n**Javob 200:** `audio/wav` (24 kHz, mono, 16-bit). Header'lar: `X-Audio-Seconds` (ovoz uzunligi), `X-Synth-Seconds` (yaratish vaqti).\n\nPostman'da javob oynasida ovozni eshitish mumkin. Faylga saqlash: **Save response → Save to a file**.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Assalomu alaykum! Buyurtmangiz ertaga yetkaziladi.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 WAV",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "tts"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"Assalomu alaykum! Buyurtmangiz ertaga yetkaziladi.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "text",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "audio/wav"
+                }
+              ],
+              "body": "<binary WAV, 24 kHz mono 16-bit>"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Erkak ovoz, iliq",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "`m1` ovozi, `warm` ohang (rol avtomatik: assistant).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Xush kelibsiz! Sizga qanday yordam bera olaman?\",\n  \"voice\": \"m1\",\n  \"manner\": \"warm\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operator, ishontiruvchi",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "Call-markaz operatori uslubi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Bugun buyurtma bersangiz, yetkazib berish bepul.\",\n  \"voice\": \"f1\",\n  \"role\": \"operator\",\n  \"manner\": \"persuasive\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hissiy: jahldor",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "`emotional` rol, `angry` ohang.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Necha marta aytdim, bunday qilma!\",\n  \"voice\": \"m1\",\n  \"role\": \"emotional\",\n  \"manner\": \"angry\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Kirill matn",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "Kirill matn avtomatik lotinga o'giriladi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Салом, қалайсиз? Бугун ҳаво жуда яхши.\",\n  \"voice\": \"f1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Teglar va seed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "`[laugh]`, `[pause]`, `[breath]`, `[sigh]` teglari. `seed` o'zgarsa, o'qish biroz boshqacha bo'ladi.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Bu juda kulgili edi [laugh] [pause] lekin endi jiddiy gaplashaylik.\",\n  \"voice\": \"f1\",\n  \"manner\": \"cheerful\",\n  \"seed\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 va audio/wav\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"audio/wav\");",
+                  "});",
+                  "pm.test(\"ovoz bor\", () => pm.expect(Number(pm.response.headers.get(\"X-Audio-Seconds\"))).to.be.above(0.3));",
+                  "console.log(\"audio:\", pm.response.headers.get(\"X-Audio-Seconds\"), \"s, server:\", pm.response.headers.get(\"X-Synth-Seconds\"), \"s\");"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Xatolar",
+      "item": [
+        {
+          "name": "400 — noto'g'ri manner",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "Rolda yo'q ohang.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Salom\",\n  \"manner\": \"happy\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "400",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "tts"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"Salom\",\n  \"manner\": \"happy\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"error\": \"manner 'happy' hech bir rolda yo'q (GET /v1/roles)\"}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 va error maydoni\", () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.have.property(\"error\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — bo'sh matn",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"   \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "400",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "tts"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"   \"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"error\": \"text bo'sh\"}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"400 va error maydoni\", () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json()).to.have.property(\"error\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "401 — kalitsiz",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/tts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "tts"
+              ]
+            },
+            "description": "Kalit yuborilmagan.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Salom\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "401",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/tts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1",
+                    "tts"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"Salom\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\"error\": \"API kalit noto'g'ri yoki yo'q\"}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"401 va error maydoni\", () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json()).to.have.property(\"error\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
