@@ -1,35 +1,76 @@
-// gapir: tiny client for gapird (offline Uzbek TTS, Gapiring v1).
-// Streams float32 PCM from the daemon straight into CoreAudio, or writes a WAV.
+// gapir: tiny cross-platform client for gapird (offline Uzbek TTS, Gapiring v1).
+// Sends text to the warm daemon over 127.0.0.1 and streams the float32 PCM it returns
+// to the speakers (miniaudio) or to a 16-bit WAV file. Windows, Linux, macOS.
 //
 // Gapiring by Gapi (https://gapi.uz), an adaptation of Kyutai Pocket TTS
 // (https://huggingface.co/kyutai/pocket-tts), CC BY 4.0
-#include <AudioToolbox/AudioToolbox.h>
-#include <dispatch/dispatch.h>
-#include <errno.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <shellapi.h>
 #include <fcntl.h>
-#include <getopt.h>
-#include <libgen.h>
+#include <io.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <limits.h>
-#include <mach-o/dyld.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#define MA_NO_RUNTIME_LINKING  // link the frameworks directly
+#endif
+#include <errno.h>
+#include <getopt.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
+
+#define MINIAUDIO_IMPLEMENTATION
+#define MA_NO_DECODING
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_NODE_GRAPH
+#define MA_NO_ENGINE
+#include "vendor/miniaudio.h"
 
 #ifndef GAPIR_VERSION
 #define GAPIR_VERSION "dev"
 #endif
 #define RATE 24000
-#define PREBUF_BYTES (RATE * 4 / 8)  // 125 ms before playback starts
+#define PREBUF_FRAMES (RATE / 8)  // 125 ms before playback starts
+#define START_TIMEOUT_S 120       // first start on Windows can be slow (antivirus scans python)
 
-static char sock_path[1024], home_dir[1024];
+#ifdef _WIN32
+typedef SOCKET sock_t;
+#define BAD_SOCK INVALID_SOCKET
+#define sock_close closesocket
+#define SHUT_WR SD_SEND
+#define SEP "\\"
+static void sleep_ms(int ms) { Sleep((DWORD)ms); }
+#else
+typedef int sock_t;
+#define BAD_SOCK (-1)
+#define sock_close close
+#define SEP "/"
+static void sleep_ms(int ms) {
+    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    nanosleep(&ts, NULL);
+}
+#endif
+
+static char base_dir[2048], state_dir[2048], port_file[2100], log_file[2100], token[80];
+static int use_color = 1;  // cleared on Windows consoles without VT support
 
 static void die(const char *fmt, const char *arg) {
     fprintf(stderr, "gapir: ");
@@ -38,158 +79,322 @@ static void die(const char *fmt, const char *arg) {
     exit(1);
 }
 
-static void usage(void) {
-    fputs(
-        "gapir — offline o'zbekcha TTS (Gapiring v1)\n\n"
-        "  gapir [opsiyalar] \"matn\"        ovoz chiqaradi\n"
-        "  echo \"matn\" | gapir             stdin'dan o'qiydi\n\n"
-        "  -v, --voice f1|m1     ovoz: f1 ayol (standart), m1 erkak\n"
-        "  -m, --manner OHANG    ohang: warm, calm, angry, joking, ... (standart neutral)\n"
-        "  -r, --role ROL        assistant | operator | emotional (berilmasa ohangdan topiladi)\n"
-        "  -s, --seed N          bir xil matnni boshqacha intonatsiyada aytadi\n"
-        "  -L, --large           large model (sifatli, sekinroq)\n"
-        "  -o, --out FAYL.wav    ovozni faylga yozadi (chalmaydi)\n"
-        "  -l, --list            barcha rol va ohanglar\n"
-        "      --status          daemon ishlayaptimi\n"
-        "      --stop            daemonni to'xtatadi\n"
-        "      --version         versiya\n\n"
-        "Misollar:\n"
-        "  gapir Salom dunyo\n"
-        "  gapir -v m1 -m calm \"Xotirjam ovoz\"\n"
-        "  gapir \"Jahlim chiqdi\" -m angry          (opsiya matndan keyin ham bo'ladi)\n"
-        "  gapir -o javob.wav -r operator -m warm \"Buyurtmangiz qabul qilindi\"\n\n"
-        "Matn ichida: [laugh] [pause] [breath] [sigh]. Kirill matn avtomatik lotinga o'tadi.\n"
-        "Gapiring by Gapi (https://gapi.uz), Kyutai Pocket TTS asosida, CC BY 4.0\n",
-        stderr);
-    exit(2);
+// ---------- platform helpers ----------
+#ifdef _WIN32
+static wchar_t *W(const char *s) {  // UTF-8 -> UTF-16 (malloc'd)
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    wchar_t *w = malloc((size_t)n * sizeof *w);
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    return w;
+}
+static char *U(const wchar_t *w) {  // UTF-16 -> UTF-8 (malloc'd)
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char *s = malloc((size_t)n);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s, n, NULL, NULL);
+    return s;
+}
+#endif
+
+static FILE *fopen_u8(const char *path, const char *mode) {
+#ifdef _WIN32
+    wchar_t *wp = W(path), *wm = W(mode);
+    FILE *f = _wfopen(wp, wm);
+    free(wp), free(wm);
+    return f;
+#else
+    return fopen(path, mode);
+#endif
 }
 
-static int try_connect(void) {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    struct sockaddr_un a = {.sun_family = AF_UNIX};
-    strncpy(a.sun_path, sock_path, sizeof a.sun_path - 1);
-    if (connect(fd, (struct sockaddr *)&a, sizeof a) == 0) return fd;
-    close(fd);
-    return -1;
+static int exists(const char *p) {
+#ifdef _WIN32
+    wchar_t *w = W(p);
+    DWORD a = GetFileAttributesW(w);
+    free(w);
+    return a != INVALID_FILE_ATTRIBUTES;
+#else
+    return access(p, F_OK) == 0;
+#endif
 }
 
-static int exists(const char *p) { return access(p, F_OK) == 0; }
+static void remove_u8(const char *p) {
+#ifdef _WIN32
+    wchar_t *w = W(p);
+    _wremove(w);
+    free(w);
+#else
+    remove(p);
+#endif
+}
 
-// Install layout: <base>/bin/gapir, <base>/libexec/gapird.py, <base>/python/bin/python3, <base>/models
-// Dev layout:     <base>/gapir,     <base>/gapird.py,         <base>/.venv/bin/python
-static void start_daemon(void) {
-    char py[1100], script[1100], log[1100];
-    snprintf(py, sizeof py, "%s/python/bin/python3", home_dir);
-    if (!exists(py)) snprintf(py, sizeof py, "%s/.venv/bin/python", home_dir);
-    snprintf(script, sizeof script, "%s/libexec/gapird.py", home_dir);
-    if (!exists(script)) snprintf(script, sizeof script, "%s/gapird.py", home_dir);
-    if (!exists(py) || !exists(script)) die("o'rnatish buzilgan: %s ichida python yoki gapird.py yo'q", home_dir);
-    snprintf(log, sizeof log, "%s.log", sock_path);
-    pid_t pid = fork();
-    if (pid < 0) die("fork: %s", strerror(errno));
-    if (pid == 0) {
-        setsid();
-        if (fork() != 0) _exit(0);  // double fork: fully detached
-        int n = open("/dev/null", O_RDWR), l = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        dup2(n, 0), dup2(n, 1), dup2(l < 0 ? n : l, 2);
-        execl(py, py, "-I", script, (char *)NULL);
-        _exit(127);
+// Directory holding the real executable; a trailing "bin" component is dropped.
+static void find_base_dir(void) {
+    const char *env = getenv("GAPIR_HOME");
+    if (env) {
+        snprintf(base_dir, sizeof base_dir, "%s", env);
+        return;
     }
-    waitpid(pid, NULL, 0);
+#ifdef _WIN32
+    wchar_t wexe[4096];
+    DWORD n = GetModuleFileNameW(NULL, wexe, 4096);
+    if (!n || n >= 4096) die("%s", "o'z joyimni topa olmadim");
+    char *exe = U(wexe);
+    snprintf(base_dir, sizeof base_dir, "%s", exe);
+    free(exe);
+#elif defined(__APPLE__)
+    char exe[PATH_MAX];
+    uint32_t sz = sizeof exe;
+    if (_NSGetExecutablePath(exe, &sz) != 0 || !realpath(exe, base_dir)) die("%s", "o'z joyimni topa olmadim");
+#else
+    ssize_t n = readlink("/proc/self/exe", base_dir, sizeof base_dir - 1);
+    if (n <= 0) die("%s", "o'z joyimni topa olmadim");
+    base_dir[n] = 0;
+#endif
+    char *s = strrchr(base_dir, SEP[0]);
+    if (s) *s = 0;  // drop the file name
+    size_t l = strlen(base_dir);
+    if (l >= 4 && !strcmp(base_dir + l - 4, SEP "bin")) base_dir[l - 4] = 0;
 }
 
-static int connect_or_start(void) {
-    int fd = try_connect();
-    if (fd >= 0) return fd;
-    unlink(sock_path);  // stale socket from a crashed daemon
-    fprintf(stderr, "gapir: model yuklanmoqda...\r");
-    start_daemon();
-    for (int i = 0; i < 300; i++) {  // up to 30 s
-        struct timespec ts = {0, 100 * 1000 * 1000};
-        nanosleep(&ts, NULL);
-        if ((fd = try_connect()) >= 0) {
-            fprintf(stderr, "                          \r");
-            return fd;
-        }
+static void find_state_dir(void) {
+    const char *env = getenv("GAPIR_STATE");
+    if (env) snprintf(state_dir, sizeof state_dir, "%s", env);
+    else {
+#ifdef _WIN32
+        const wchar_t *la = _wgetenv(L"LOCALAPPDATA");
+        if (!la) die("%s", "LOCALAPPDATA yo'q");
+        char *s = U(la);
+        snprintf(state_dir, sizeof state_dir, "%s\\gapir", s);
+        free(s);
+#else
+        const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+        if (x && *x) snprintf(state_dir, sizeof state_dir, "%s/gapir", x);
+        else if (h) snprintf(state_dir, sizeof state_dir, "%s/.cache/gapir", h);
+        else die("%s", "HOME yo'q");
+#endif
     }
-    die("daemon ishga tushmadi, logni qarang: %s.log", sock_path);
-    return -1;
+    snprintf(port_file, sizeof port_file, "%s" SEP "daemon.port", state_dir);
+    snprintf(log_file, sizeof log_file, "%s" SEP "daemon.log", state_dir);
 }
 
-static void write_all(int fd, const void *p, size_t n) {
+// ---------- daemon connection ----------
+static sock_t try_connect(void) {
+    FILE *f = fopen_u8(port_file, "r");
+    if (!f) return BAD_SOCK;
+    int port = 0;
+    int ok = fscanf(f, "%d %79s", &port, token) == 2;
+    fclose(f);
+    if (!ok || port <= 0 || port > 65535) return BAD_SOCK;
+    sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == BAD_SOCK) return BAD_SOCK;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0) {
+        sock_close(s);
+        return BAD_SOCK;
+    }
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    return s;
+}
+
+static void send_all(sock_t s, const void *p, size_t n) {
     while (n) {
-        ssize_t w = write(fd, p, n);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            die("yozish xatosi: %s", strerror(errno));
+        int w = (int)send(s, (const char *)p, (int)(n > 1 << 20 ? 1 << 20 : n), 0);
+        if (w <= 0) {
+#ifndef _WIN32
+            if (w < 0 && errno == EINTR) continue;
+#endif
+            die("%s", "daemon bilan aloqa uzildi");
         }
         p = (const char *)p + w, n -= (size_t)w;
     }
 }
 
-// ---------- CoreAudio playback ----------
-static AudioQueueRef q;
-static dispatch_semaphore_t done_sem;
-static int started;
-
-static void out_cb(void *u, AudioQueueRef aq, AudioQueueBufferRef b) {
-    (void)u;
-    AudioQueueFreeBuffer(aq, b);
+static long recv_some(sock_t s, char *p, size_t n) {
+    for (;;) {
+        long r = (long)recv(s, p, (int)n, 0);
+#ifndef _WIN32
+        if (r < 0 && errno == EINTR) continue;
+#endif
+        return r;
+    }
 }
 
-static void running_cb(void *u, AudioQueueRef aq, AudioQueuePropertyID id) {
-    (void)u;
-    UInt32 r = 0, sz = sizeof r;
-    AudioQueueGetProperty(aq, id, &r, &sz);
-    if (!r) dispatch_semaphore_signal(done_sem);
+// Install layout: <base>/bin/gapir, <base>/libexec/gapird.py, <base>/python/..., <base>/models
+// Dev layout:     <base>/gapir,     <base>/gapird.py,         <base>/.venv/bin/python
+static void start_daemon(void) {
+    char py[2200], script[2200];
+#ifdef _WIN32
+    snprintf(py, sizeof py, "%s\\python\\pythonw.exe", base_dir);
+    if (!exists(py)) snprintf(py, sizeof py, "%s\\.venv\\Scripts\\pythonw.exe", base_dir);
+#else
+    snprintf(py, sizeof py, "%s/python/bin/python3", base_dir);
+    if (!exists(py)) snprintf(py, sizeof py, "%s/.venv/bin/python", base_dir);
+#endif
+    snprintf(script, sizeof script, "%s" SEP "libexec" SEP "gapird.py", base_dir);
+    if (!exists(script)) snprintf(script, sizeof script, "%s" SEP "gapird.py", base_dir);
+    if (!exists(py) || !exists(script)) die("o'rnatish buzilgan: %s ichida python yoki gapird.py yo'q", base_dir);
+
+#ifdef _WIN32
+    wchar_t *wpy = W(py), *wscript = W(script);
+    size_t len = wcslen(wpy) + wcslen(wscript) + 16;
+    wchar_t *cmd = malloc(len * sizeof *cmd);
+    wcscpy(cmd, L"\""), wcscat(cmd, wpy), wcscat(cmd, L"\" -I \""), wcscat(cmd, wscript), wcscat(cmd, L"\"");
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+    // Leave the console's job object if allowed, so closing the terminal keeps the daemon.
+    if (!CreateProcessW(wpy, cmd, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &pi) &&
+        !CreateProcessW(wpy, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi))
+        die("%s", "daemonni ishga tushirib bo'lmadi");
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    free(wpy), free(wscript), free(cmd);
+#else
+    pid_t pid = fork();
+    if (pid < 0) die("fork: %s", strerror(errno));
+    if (pid == 0) {
+        setsid();
+        if (fork() != 0) _exit(0);  // double fork: fully detached
+        int n = open("/dev/null", O_RDWR);
+        dup2(n, 0), dup2(n, 1), dup2(n, 2);
+        execl(py, py, "-I", script, (char *)NULL);
+        _exit(127);
+    }
+    waitpid(pid, NULL, 0);
+#endif
+}
+
+static sock_t connect_or_start(void) {
+    sock_t s = try_connect();
+    if (s != BAD_SOCK) return s;
+    remove_u8(port_file);  // stale file from a crashed daemon
+    int tty = isatty(fileno(stderr));
+    if (tty) fprintf(stderr, "gapir: model yuklanmoqda...\r");
+    start_daemon();
+    for (int i = 0; i < START_TIMEOUT_S * 10; i++) {
+        sleep_ms(100);
+        if ((s = try_connect()) != BAD_SOCK) {
+            if (tty) fprintf(stderr, "                          \r");
+            return s;
+        }
+    }
+    die("daemon ishga tushmadi, logni qarang: %s", log_file);
+    return BAD_SOCK;
+}
+
+static int daemon_ctl(const char *cmd) {  // "ping" or "stop"
+    int stop = !strcmp(cmd, "stop");
+    sock_t s = try_connect();
+    if (s == BAD_SOCK) {
+        puts("daemon ishlamayapti");
+        return stop ? 0 : 1;
+    }
+    char head[200];
+    int hl = snprintf(head, sizeof head, "token=%s\ncmd=%s\n\n", token, cmd);
+    send_all(s, head, (size_t)hl);
+    shutdown(s, SHUT_WR);
+    char st = 1;
+    long r = recv_some(s, &st, 1);
+    sock_close(s);
+    if (r != 1 || st != 0) {
+        puts("daemon javob bermadi");
+        return 1;
+    }
+    puts(stop ? "daemon to'xtatildi" : "daemon ishlayapti");
+    return 0;
+}
+
+// ---------- playback (miniaudio) ----------
+static ma_device dev;
+static ma_mutex mtx;
+static float *pcm;
+static size_t pcm_len, pcm_cap, pcm_pos;
+static int dev_started;
+
+static void data_cb(ma_device *d, void *out, const void *in, ma_uint32 frames) {
+    (void)d, (void)in;
+    float *o = out;
+    ma_mutex_lock(&mtx);
+    size_t n = pcm_len - pcm_pos;
+    if (n > frames) n = frames;
+    if (n) memcpy(o, pcm + pcm_pos, n * sizeof *o);
+    pcm_pos += n;
+    ma_mutex_unlock(&mtx);
+    if (n < frames) memset(o + n, 0, (frames - n) * sizeof *o);  // underrun: silence
 }
 
 static void play_init(void) {
-    AudioStreamBasicDescription f = {
-        .mSampleRate = RATE, .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kLinearPCMFormatFlagIsFloat | kLinearPCMFormatFlagIsPacked,
-        .mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4,
-        .mChannelsPerFrame = 1, .mBitsPerChannel = 32};
-    if (AudioQueueNewOutput(&f, out_cb, NULL, NULL, NULL, 0, &q)) die("%s", "audio chiqishi ochilmadi");
-    done_sem = dispatch_semaphore_create(0);
-    AudioQueueAddPropertyListener(q, kAudioQueueProperty_IsRunning, running_cb, NULL);
+    ma_device_config c = ma_device_config_init(ma_device_type_playback);
+    c.playback.format = ma_format_f32;
+    c.playback.channels = 1;
+    c.sampleRate = RATE;  // miniaudio resamples to the device rate
+    c.dataCallback = data_cb;
+    if (ma_device_init(NULL, &c, &dev) != MA_SUCCESS)
+        die("%s", "audio qurilma ochilmadi (karnay ulanganmi?). Faylga yozish: gapir -o ovoz.wav \"matn\"");
+    ma_mutex_init(&mtx);
 }
 
-static void play_push(const char *p, size_t n) {
-    AudioQueueBufferRef b;
-    if (AudioQueueAllocateBuffer(q, (UInt32)n, &b)) die("%s", "audio bufer xatosi");
-    memcpy(b->mAudioData, p, n);
-    b->mAudioDataByteSize = (UInt32)n;
-    AudioQueueEnqueueBuffer(q, b, 0, NULL);
+static void play_push(const float *f, size_t frames) {
+    ma_mutex_lock(&mtx);
+    if (pcm_pos && pcm_pos == pcm_len) pcm_pos = pcm_len = 0;  // everything played: reuse the buffer
+    if (pcm_len + frames > pcm_cap) {
+        size_t cap = pcm_cap ? pcm_cap : RATE * 4;
+        while (cap < pcm_len + frames) cap *= 2;
+        float *p = realloc(pcm, cap * sizeof *p);
+        if (!p) die("%s", "xotira yetmadi");
+        pcm = p, pcm_cap = cap;
+    }
+    memcpy(pcm + pcm_len, f, frames * sizeof *f);
+    pcm_len += frames;
+    ma_mutex_unlock(&mtx);
+}
+
+static size_t play_buffered(void) {
+    ma_mutex_lock(&mtx);
+    size_t n = pcm_len - pcm_pos;
+    ma_mutex_unlock(&mtx);
+    return n;
 }
 
 static void play_start(void) {
-    if (!started && AudioQueueStart(q, NULL) == 0) started = 1;
+    if (!dev_started && ma_device_start(&dev) == MA_SUCCESS) dev_started = 1;
 }
 
 static void play_finish(void) {
     play_start();
-    if (!started) return;
-    AudioQueueFlush(q);
-    AudioQueueStop(q, false);  // async: drains what is queued, then IsRunning -> 0
-    dispatch_semaphore_wait(done_sem, DISPATCH_TIME_FOREVER);
-    AudioQueueDispose(q, true);
+    if (dev_started) {
+        while (play_buffered()) sleep_ms(10);
+        // let the device's own buffer drain too
+        ma_uint32 sr = dev.playback.internalSampleRate ? dev.playback.internalSampleRate : RATE;
+        int ms = (int)((uint64_t)dev.playback.internalPeriodSizeInFrames * dev.playback.internalPeriods * 1000 / sr);
+        sleep_ms(ms + 40);
+    }
+    ma_device_uninit(&dev);
 }
 
 // ---------- WAV output ----------
-static void put16(unsigned char *p, uint16_t v) { p[0] = v, p[1] = v >> 8; }
-static void put32(unsigned char *p, uint32_t v) { p[0] = v, p[1] = v >> 8, p[2] = v >> 16, p[3] = v >> 24; }
+static void put16(unsigned char *p, uint16_t v) { p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8); }
+static void put32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8), p[2] = (unsigned char)(v >> 16), p[3] = (unsigned char)(v >> 24);
+}
 
-static void wav_header(int fd, uint32_t samples) {
+static void wav_header(FILE *f, uint32_t samples) {
     unsigned char h[44];
     memcpy(h, "RIFF", 4), put32(h + 4, 36 + samples * 2), memcpy(h + 8, "WAVEfmt ", 8);
     put32(h + 16, 16), put16(h + 20, 1), put16(h + 22, 1), put32(h + 24, RATE);
     put32(h + 28, RATE * 2), put16(h + 32, 2), put16(h + 34, 16);
     memcpy(h + 36, "data", 4), put32(h + 40, samples * 2);
-    lseek(fd, 0, SEEK_SET);
-    write_all(fd, h, 44);
+    fseek(f, 0, SEEK_SET);
+    if (fwrite(h, 1, 44, f) != 44) die("%s", "faylga yozib bo'lmadi");
 }
 
+// ---------- roles and manners ----------
 static const char *ROLES[][16] = {
     {"assistant", "neutral", "warm", "cheerful", "empathetic", "calm", "dictation", "soothing", NULL},
     {"operator", "neutral", "warm", "cheerful", "empathetic", "calm", "dictation", "persuasive", "brisk", NULL},
@@ -248,7 +453,7 @@ static const char *desc(const char *name) {
 
 // only < 0: every role; otherwise just that role
 static void list_roles(FILE *f, int only) {
-    int tty = isatty(fileno(f));
+    int tty = use_color && isatty(fileno(f));
     const char *b = tty ? "\033[1m" : "", *d = tty ? "\033[2m" : "", *r = tty ? "\033[0m" : "";
     for (int k = 0; k < NROLES; k++) {
         if (only >= 0 && k != only) continue;
@@ -263,36 +468,58 @@ static void list_roles(FILE *f, int only) {
         fprintf(f, "\n%sRol berilmasa, ohangga qarab o'zi tanlanadi: gapir -m angry \"Matn\"%s\n", d, r);
 }
 
-static int daemon_ctl(int stop) {
-    int fd = try_connect();
-    if (fd < 0) { puts("daemon ishlamayapti"); return stop ? 0 : 1; }
-    if (!stop) { close(fd); puts("daemon ishlayapti"); return 0; }
-    pid_t pid = 0;  // the daemon's pid is the socket peer
-    socklen_t len = sizeof pid;
-    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0 && pid > 0) kill(pid, SIGTERM);
-    close(fd);
-    puts("daemon to'xtatildi");
-    return 0;
+static void usage(void) {
+    fputs(
+        "gapir - offline o'zbekcha TTS (Gapiring v1)\n\n"
+        "  gapir [opsiyalar] \"matn\"        ovoz chiqaradi\n"
+        "  echo \"matn\" | gapir             stdin'dan o'qiydi\n\n"
+        "  -v, --voice f1|m1     ovoz: f1 ayol (standart), m1 erkak\n"
+        "  -m, --manner OHANG    ohang: warm, calm, angry, joking, ... (standart neutral)\n"
+        "  -r, --role ROL        assistant | operator | emotional (berilmasa ohangdan topiladi)\n"
+        "  -s, --seed N          bir xil matnni boshqacha intonatsiyada aytadi\n"
+        "  -L, --large           large model (sifatli, sekinroq)\n"
+        "  -o, --out FAYL.wav    ovozni faylga yozadi (chalmaydi)\n"
+        "  -l, --list            barcha rol va ohanglar\n"
+        "      --status          daemon ishlayaptimi\n"
+        "      --stop            daemonni to'xtatadi\n"
+        "      --version         versiya\n\n"
+        "Misollar:\n"
+        "  gapir Salom dunyo\n"
+        "  gapir -v m1 -m calm \"Xotirjam ovoz\"\n"
+        "  gapir \"Jahlim chiqdi\" -m angry          (opsiya matndan keyin ham bo'ladi)\n"
+        "  gapir -o javob.wav -r operator -m warm \"Buyurtmangiz qabul qilindi\"\n\n"
+        "Matn ichida: [laugh] [pause] [breath] [sigh]. Kirill matn avtomatik lotinga o'tadi.\n"
+        "Gapiring by Gapi (https://gapi.uz), Kyutai Pocket TTS asosida, CC BY 4.0\n",
+        stderr);
+    exit(2);
 }
 
 int main(int argc, char **argv) {
-    const char *voice = "f1", *role = NULL, *manner = "neutral", *seed = "0", *model = "edge", *out = NULL;
-    const char *h = getenv("HOME");
-    if (!h) die("%s", "HOME yo'q");
-    const char *gh = getenv("GAPIR_HOME");
-    if (gh) snprintf(home_dir, sizeof home_dir, "%s", gh);
-    else {  // directory of the real executable (follows the ~/.local/bin symlink)
-        char exe[PATH_MAX], real[PATH_MAX];
-        uint32_t sz = sizeof exe;
-        if (_NSGetExecutablePath(exe, &sz) != 0 || !realpath(exe, real)) die("%s", "o'z joyimni topa olmadim");
-        char *dir = dirname(real);
-        size_t dl = strlen(dir);
-        if (dl >= 4 && !strcmp(dir + dl - 4, "/bin")) dir[dl - 4] = 0;
-        snprintf(home_dir, sizeof home_dir, "%s", dir);
+#ifdef _WIN32
+    {  // UTF-8 arguments, console and binary stdin
+        int wargc;
+        wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+        if (wargv) {
+            argv = malloc(((size_t)wargc + 1) * sizeof *argv);
+            for (int k = 0; k < wargc; k++) argv[k] = U(wargv[k]);
+            argv[wargc] = NULL;
+            argc = wargc;
+            LocalFree(wargv);
+        }
+        SetConsoleOutputCP(CP_UTF8);
+        _setmode(_fileno(stdin), _O_BINARY);
+        DWORD mode;
+        HANDLE ho = GetStdHandle(STD_OUTPUT_HANDLE);
+        use_color = GetConsoleMode(ho, &mode) && SetConsoleMode(ho, mode | 0x0004 /* VT processing */);
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) die("%s", "tarmoq (winsock) ishlamadi");
     }
-    const char *gs = getenv("GAPIR_SOCK");
-    if (gs) snprintf(sock_path, sizeof sock_path, "%s", gs);
-    else snprintf(sock_path, sizeof sock_path, "%s/.cache/gapir/gapir.sock", h);
+#else
+    signal(SIGPIPE, SIG_IGN);
+#endif
+    const char *voice = "f1", *role = NULL, *manner = "neutral", *seed = "0", *model = "edge", *out = NULL;
+    find_base_dir();
+    find_state_dir();
 
     static struct option longopts[] = {
         {"voice", required_argument, NULL, 'v'}, {"role", required_argument, NULL, 'r'},
@@ -312,11 +539,9 @@ int main(int argc, char **argv) {
             case 'L': model = "large"; break;
             case 'l': list_roles(stdout, -1); return 0;
             case 'h': usage(); break;
-            case 1: return daemon_ctl(0);
-            case 2: return daemon_ctl(1);
+            case 1: return daemon_ctl("ping");
+            case 2: return daemon_ctl("stop");
             case 3: puts("gapir " GAPIR_VERSION); return 0;
-            case ':':
-            case '?':
             default:
                 if (optopt && strchr("vrmso", optopt)) fprintf(stderr, "gapir: -%c qiymat talab qiladi\n", optopt);
                 else fprintf(stderr, "gapir: noma'lum opsiya: %s\n", argv[optind - 1]);
@@ -360,76 +585,74 @@ int main(int argc, char **argv) {
             memcpy(text + len, argv[i], n), len += n, text[len++] = ' ';
         }
     } else {
-        if (isatty(0)) usage();
-        ssize_t r;
+        if (isatty(fileno(stdin))) usage();
+        size_t r;
         for (;;) {
             if (len + 4096 > cap) text = realloc(text, cap *= 2);
-            if ((r = read(0, text + len, cap - len)) <= 0) break;
-            len += (size_t)r;
+            if ((r = fread(text + len, 1, cap - len, stdin)) == 0) break;
+            len += r;
         }
     }
     if (!len) usage();
 
+    sock_t s = connect_or_start();
     char head[512];
-    int hl = snprintf(head, sizeof head, "model=%s\nvoice=%s\nrole=%s\nmanner=%s\nseed=%s\n\n", model, voice, role, manner, seed);
+    int hl = snprintf(head, sizeof head, "token=%s\nmodel=%s\nvoice=%s\nrole=%s\nmanner=%s\nseed=%s\n\n",
+                      token, model, voice, role, manner, seed);
     if (hl >= (int)sizeof head) die("%s", "opsiyalar juda uzun");
-
-    signal(SIGPIPE, SIG_IGN);
-    int fd = connect_or_start();
-    write_all(fd, head, (size_t)hl);
-    write_all(fd, text, len);
-    shutdown(fd, SHUT_WR);
+    send_all(s, head, (size_t)hl);
+    send_all(s, text, len);
+    shutdown(s, SHUT_WR);
 
     char status;
-    if (read(fd, &status, 1) != 1) die("%s", "daemon javob bermadi");
+    if (recv_some(s, &status, 1) != 1) die("%s", "daemon javob bermadi");
     static char buf[1 << 16];
-    ssize_t n;
+    long n;
     if (status != 0) {
         size_t m = 0;
-        while ((n = read(fd, buf + m, sizeof buf - 1 - m)) > 0) m += (size_t)n;
+        while (m < sizeof buf - 1 && (n = recv_some(s, buf + m, sizeof buf - 1 - m)) > 0) m += (size_t)n;
         buf[m] = 0;
         die("%s", buf);
     }
 
-    int wfd = -1;
+    FILE *wf = NULL;
     uint32_t samples = 0;
     if (out) {
-        wfd = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (wfd < 0) die("%s: ochib bo'lmadi", out);
-        wav_header(wfd, 0);
+        if (!(wf = fopen_u8(out, "wb"))) die("%s: ochib bo'lmadi", out);
+        wav_header(wf, 0);
     } else {
         play_init();
     }
 
-    size_t have = 0, queued = 0;  // have: bytes in buf (may end mid-sample)
-    while ((n = read(fd, buf + have, sizeof buf - have)) > 0 || (n < 0 && errno == EINTR)) {
-        if (n < 0) continue;
+    int large = !strcmp(model, "large");  // ~1x real time: play only when complete
+    size_t have = 0, queued = 0;          // have: bytes in buf (may end mid-sample)
+    while ((n = recv_some(s, buf + have, sizeof buf - have)) > 0) {
         have += (size_t)n;
-        size_t whole = have & ~(size_t)3;
+        size_t whole = have & ~(size_t)3, k = whole / 4;
         if (!whole) continue;
+        static float f[sizeof buf / 4];
+        memcpy(f, buf, whole);
         if (out) {
-            static int16_t pcm[sizeof buf / 4];
-            const float *f = (const float *)buf;
-            size_t k = whole / 4;
+            static int16_t p16[sizeof buf / 4];
             for (size_t j = 0; j < k; j++) {
                 float x = f[j] > 1 ? 1 : f[j] < -1 ? -1 : f[j];
-                pcm[j] = (int16_t)(x * 32767);
+                p16[j] = (int16_t)(x * 32767);
             }
-            write_all(wfd, pcm, k * 2);
+            if (fwrite(p16, 2, k, wf) != k) die("%s", "faylga yozib bo'lmadi");
             samples += (uint32_t)k;
         } else {
-            play_push(buf, whole);
-            queued += whole;
-            if (queued >= PREBUF_BYTES && strcmp(model, "large")) play_start();  // large is ~1x real time: play when complete
+            play_push(f, k);
+            queued += k;
+            if (queued >= PREBUF_FRAMES && !large) play_start();
         }
         memmove(buf, buf + whole, have - whole);
         have -= whole;
     }
-    close(fd);
+    sock_close(s);
 
     if (out) {
-        wav_header(wfd, samples);
-        close(wfd);
+        wav_header(wf, samples);
+        fclose(wf);
         fprintf(stderr, "%s: %.2f s\n", out, samples / (double)RATE);
     } else {
         play_finish();

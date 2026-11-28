@@ -13,13 +13,13 @@ gapir --status | --stop | -h
 ```
 
 ## Qanday ishlaydi
-- `gapir` (C, `gapir.c`): kichik klient, matnni socket orqali yuboradi va PCM'ni CoreAudio'ga oqim qilib beradi.
-- `gapird.py`: fon daemoni, modelni xotirada ushlaydi (`~/.cache/gapir/gapir.sock`).
+- `gapir` (C, `gapir.c`): kichik klient, matnni 127.0.0.1 orqali yuboradi va PCM'ni miniaudio bilan chaladi (Windows/Linux/macOS).
+- `gapird.py`: fon daemoni, modelni xotirada ushlaydi; port va token `~/.cache/gapir/daemon.port` (Windows: `%LOCALAPPDATA%\\gapir`).
   Birinchi chaqiruvda o'zi ishga tushadi (~10 s), 1 soat ishlatilmasa o'zi to'xtaydi.
 - Issiq holatda birinchi ovoz ~35 ms'da keladi; edge modeli real vaqtdan ~6x tez.
 
 Muhit o'zgaruvchilari: `GAPIR_THREADS` (standart 1, eng tezi), `GAPIR_IDLE` (soniya, 0 = abadiy),
-`GAPIR_PRELOAD` (edge|large), `GAPIR_MODELS`, `GAPIR_SOCK`, `GAPIR_HOME`.
+`GAPIR_PRELOAD` (edge|large), `GAPIR_MODELS`, `GAPIR_STATE`, `GAPIR_HOME`.
 
 ## Qayta yig'ish
 ```bash
@@ -32,8 +32,14 @@ Gapiring by Gapi (https://gapi.uz), an adaptation of Kyutai Pocket TTS
 (https://huggingface.co/kyutai/pocket-tts), CC BY 4.0
 
 ## Release
+Tag push qilinsa GitHub Actions har bir OS'ni o'z mashinasida yig'adi, sinaydi va release chiqaradi:
 ```bash
-scripts/build-release.sh 0.1.0     # dist/: asosiy arxiv (python + edge), large model, SHA256SUMS
-gh release create v0.1.0 dist/* --title "gapir 0.1.0" --notes-file docs/INSTALL.md
+git tag v0.2.0 && git push origin v0.2.0
 ```
-Foydalanuvchi uchun o'rnatish yo'riqnomasi: `docs/INSTALL.md`.
+Release'siz sinov: `gh workflow run release.yml`. Lokal yig'ish (masalan, Mac):
+```bash
+GAPIR_MODELS_DIR=~/gapiring-offline/models GAPIR_WHEELS=~/gapiring-offline/wheels \
+  scripts/build-release.sh 0.2.0 macos-arm64
+```
+- Modellar `models-v1` release'ida (edge, large). Python paketlari `locks/<plat>.txt` da hash bilan qotirilgan.
+- Foydalanuvchi uchun o'rnatish: `docs/INSTALL.md` (`install.sh`, `install.ps1`).
