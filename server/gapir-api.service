@@ -1,0 +1,21 @@
+[Unit]
+Description=gapir-api: Uzbek TTS HTTP API (Gapiring)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gapir
+Group=gapir
+Environment=GAPIR_THREADS=1
+Environment=GAPIR_MAX_CHARS=2000
+ExecStart=/opt/gapir/python/bin/python3 -I /opt/gapir-api/gapir-api.py
+Restart=always
+RestartSec=5
+MemoryMax=600M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
