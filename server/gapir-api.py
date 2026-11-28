@@ -6,7 +6,8 @@ Runs with the Python bundled in a gapir release (stdlib + gapiring, nothing else
 Endpoints
   GET  /health            -> {"ok": true, "models": [...]}             (no key)
   GET  /v1/roles          -> {"voices": [...], "roles": {role: [manner, ...]}}
-  POST /v1/tts            JSON {"text", "voice"?, "role"?, "manner"?, "seed"?, "model"?}
+  POST /v1/tts            JSON {"text", "voice"?, "role"?, "manner"?, "seed"?, "model"?,
+                                "register"? (literary|conversational), "temperature"? (0.05-1)}
                           -> audio/wav (24 kHz, mono, 16-bit)
 Auth: "Authorization: Bearer <key>" or "X-API-Key: <key>". Keys live in GAPIR_API_KEYS,
 one "<name> <key>" per line (# comments allowed); the file is re-read when it changes.
@@ -45,6 +46,8 @@ THREADS = int(os.environ.get("GAPIR_THREADS", 2))
 MAX_CHARS = int(os.environ.get("GAPIR_MAX_CHARS", 2000))
 MAX_QUEUE = int(os.environ.get("GAPIR_MAX_QUEUE", 8))
 VOICES = ("f1", "m1")
+REGISTERS = ("literary", "conversational")
+TEMPERATURE = (0.05, 1.0)  # model default 0.3
 RATE = 24000
 
 AVAILABLE = [m for m in ("edge", "large") if (MODELS / m).is_dir()]
@@ -195,7 +198,16 @@ def options(req: dict) -> dict:
         seed = int(req.get("seed", 0))
     except (TypeError, ValueError):
         raise BadRequest("seed butun son bo'lishi kerak") from None
-    return dict(voice=voice, role=role, manner=manner, seed=seed)
+    register = req.get("register", "literary")
+    if register not in REGISTERS:
+        raise BadRequest(f"register {register!r}: literary yoki conversational")
+    temperature = req.get("temperature")
+    if temperature is not None:
+        if not isinstance(temperature, (int, float)) or isinstance(temperature, bool) \
+                or not TEMPERATURE[0] <= temperature <= TEMPERATURE[1]:
+            raise BadRequest(f"temperature {TEMPERATURE[0]} va {TEMPERATURE[1]} oralig'ida son bo'lishi kerak")
+        temperature = float(temperature)
+    return dict(voice=voice, role=role, manner=manner, seed=seed, register=register, temperature=temperature)
 
 
 def synthesize(req: dict) -> bytes:
@@ -209,7 +221,9 @@ def synthesize(req: dict) -> bytes:
     parts = list(sentences(names(tags_lower(latin(text)))))
     with _lock:
         tts = model(name)
-        chunks = [np.asarray(a, np.float32) for s in parts for a in tts.stream(s, **kw)]
+        eng = tts._tts  # gapiring 0.1.2 hides register/temperature; set them on the engine (under the lock)
+        eng.normalize = kw.pop("register")
+        chunks = [np.asarray(a, np.float32) for s in parts for a in eng.speak(s, **kw)]
     pcm = np.clip(np.concatenate(chunks), -1, 1)
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -254,7 +268,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/roles":
             if not self.client():
                 return self.error(401, "API kalit noto'g'ri yoki yo'q")
-            return self.json(200, {"voices": VOICES, "models": AVAILABLE,
+            return self.json(200, {"voices": VOICES, "models": AVAILABLE, "registers": REGISTERS,
+                                   "temperature": {"min": TEMPERATURE[0], "max": TEMPERATURE[1], "default": 0.3},
                                    "roles": {r: manners(r) for r in ROLES}})
         self.error(404, "bunday manzil yo'q")
 
