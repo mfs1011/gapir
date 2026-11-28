@@ -210,12 +210,57 @@ static int has_manner(int k, const char *m) {
     return 0;
 }
 
-static void list_roles(FILE *f) {
+static const char *DESC[][2] = {
+    // roles
+    {"assistant", "ovozli yordamchi, bot"},
+    {"operator", "call-markaz operatori"},
+    {"emotional", "his-hayajonli ovoz: mijoz, personaj"},
+    // manners
+    {"neutral", "oddiy, betaraf"},
+    {"warm", "iliq, samimiy"},
+    {"cheerful", "quvnoq, xushchaqchaq"},
+    {"empathetic", "hamdard, tushunib gapiradi"},
+    {"calm", "xotirjam, sokin"},
+    {"dictation", "aniq va sekin, diktovka kabi"},
+    {"soothing", "tinchlantiruvchi, mayin"},
+    {"persuasive", "ishontiruvchi"},
+    {"brisk", "tez, ishchan"},
+    {"angry", "jahldor"},
+    {"upset", "xafa, ranjigan"},
+    {"irritated", "asabiy, achchiqlangan"},
+    {"worried", "xavotirli"},
+    {"tired", "charchagan"},
+    {"sceptical", "shubhali, ishonmaydi"},
+    {"confused", "sarosimada, tushunmagan"},
+    {"hurried", "shoshayotgan"},
+    {"joking", "hazilkash"},
+    {"grateful", "minnatdor"},
+    {"curious", "qiziquvchan"},
+    {"friendly", "do'stona"},
+    {"elderly", "keksa odam ovozi"},
+};
+
+static const char *desc(const char *name) {
+    for (size_t k = 0; k < sizeof DESC / sizeof *DESC; k++)
+        if (!strcmp(DESC[k][0], name)) return DESC[k][1];
+    return "";
+}
+
+// only < 0: every role; otherwise just that role
+static void list_roles(FILE *f, int only) {
+    int tty = isatty(fileno(f));
+    const char *b = tty ? "\033[1m" : "", *d = tty ? "\033[2m" : "", *r = tty ? "\033[0m" : "";
     for (int k = 0; k < NROLES; k++) {
-        fprintf(f, "  %-10s", ROLES[k][0]);
-        for (int j = 1; ROLES[k][j]; j++) fprintf(f, " %s", ROLES[k][j]);
-        fputc('\n', f);
+        if (only >= 0 && k != only) continue;
+        fprintf(f, "%s-r %s%s  %s%s%s%s\n", b, ROLES[k][0], r, d, desc(ROLES[k][0]),
+                k == 0 ? " (standart)" : "", r);
+        for (int j = 1; ROLES[k][j]; j++)
+            fprintf(f, "    -m %-12s %s%s\n", ROLES[k][j], desc(ROLES[k][j]),
+                    k == 0 && j == 1 ? " (standart)" : "");
+        if (only < 0 && k + 1 < NROLES) fputc('\n', f);
     }
+    if (only < 0)
+        fprintf(f, "\n%sRol berilmasa, ohangga qarab o'zi tanlanadi: gapir -m angry \"Matn\"%s\n", d, r);
 }
 
 static int daemon_ctl(int stop) {
@@ -265,7 +310,7 @@ int main(int argc, char **argv) {
             case 's': seed = optarg; break;
             case 'o': out = optarg; break;
             case 'L': model = "large"; break;
-            case 'l': list_roles(stdout); return 0;
+            case 'l': list_roles(stdout, -1); return 0;
             case 'h': usage(); break;
             case 1: return daemon_ctl(0);
             case 2: return daemon_ctl(1);
@@ -287,8 +332,7 @@ int main(int argc, char **argv) {
     int rk;
     if (role) {
         if ((rk = role_index(role)) < 0) {
-            fprintf(stderr, "gapir: rol '%s' yo'q. Rollar va ohanglar:\n", role);
-            list_roles(stderr);
+            fprintf(stderr, "gapir: rol '%s' yo'q. Bor rollar: assistant, operator, emotional (batafsil: gapir -l)\n", role);
             return 1;
         }
     } else {  // no role given: pick the first one that has this manner
@@ -296,9 +340,12 @@ int main(int argc, char **argv) {
         if (rk == NROLES) rk = -1;
     }
     if (rk < 0 || !has_manner(rk, manner)) {
-        if (role) fprintf(stderr, "gapir: '%s' rolida '%s' ohangi yo'q. Mos juftlar:\n", role, manner);
-        else fprintf(stderr, "gapir: ohang '%s' yo'q. Mos juftlar:\n", manner);
-        list_roles(stderr);
+        if (role) {
+            fprintf(stderr, "gapir: '%s' rolida '%s' ohangi yo'q. Bu rolda bor ohanglar:\n\n", role, manner);
+            list_roles(stderr, rk);
+        } else {
+            fprintf(stderr, "gapir: '%s' degan ohang yo'q. Barcha ohanglar: gapir -l\n", manner);
+        }
         return 1;
     }
     role = ROLES[rk][0];
