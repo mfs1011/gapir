@@ -118,6 +118,45 @@ def tags_lower(text: str) -> str:
     return TAG.sub(lambda m: "[" + m.group(1).lower() + "]", text)
 
 
+# ---- names / pronunciation ---------------------------------------------------
+# The normaliser reads a capital "G" before an apostrophe as a lone letter
+# ("G'ayrat" -> "Jiayrat") and spells out words in capitals ("NAVOIY" ->
+# "en-ey-vi-..."). Fix both before it runs, and apply the owner's lexicon.
+APOS = "‘’'ʻʼ`"
+G_APOS = re.compile(rf"\bG[{APOS}](?=[a-z])")
+CAPS_WORD = re.compile(rf"\b[A-Z][A-Z{APOS}]{{4,}}\b")  # 5+ letters: names, not SMS/QR
+LEXICON_FILE = Path(os.environ.get("GAPIR_LEXICON", "/etc/gapir-api/lexicon"))
+_lex: list[tuple[re.Pattern, str]] = []
+_lex_mtime = -1.0
+
+
+def lexicon() -> list[tuple[re.Pattern, str]]:
+    """Lines "Yozilishi = O'qilishi" (# comments); re-read when the file changes."""
+    global _lex, _lex_mtime
+    try:
+        mtime = LEXICON_FILE.stat().st_mtime
+        if mtime != _lex_mtime:
+            rules = []
+            for line in LEXICON_FILE.read_text(encoding="utf-8").splitlines():
+                line = line.split("#", 1)[0]
+                if "=" in line:
+                    src, dst = (x.strip() for x in line.split("=", 1))
+                    if src and dst:
+                        rules.append((re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", re.I), dst))
+            rules.sort(key=lambda r: -len(r[0].pattern))  # longer phrases first
+            _lex, _lex_mtime = rules, mtime
+    except OSError:
+        _lex = []
+    return _lex
+
+
+def names(text: str) -> str:
+    for pat, dst in lexicon():
+        text = pat.sub(dst, text)
+    text = CAPS_WORD.sub(lambda m: m.group(0)[0] + m.group(0)[1:].lower(), text)
+    return G_APOS.sub("g'", text)
+
+
 def sentences(text: str):
     for line in text.splitlines():
         for s in re.split(r"(?<=[.!?…])\s+", line.strip()):
@@ -167,7 +206,7 @@ def synthesize(req: dict) -> bytes:
         raise BadRequest(f"text juda uzun ({len(text)} > {MAX_CHARS} belgi)")
     kw = options(req)
     name = req.get("model", "edge")
-    parts = list(sentences(tags_lower(latin(text))))
+    parts = list(sentences(names(tags_lower(latin(text)))))
     with _lock:
         tts = model(name)
         chunks = [np.asarray(a, np.float32) for s in parts for a in tts.stream(s, **kw)]
