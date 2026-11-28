@@ -1,0 +1,6 @@
+.venv/
+/gapir
+build/
+dist/
+*.wav
+.DS_Store
