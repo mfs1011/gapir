@@ -127,9 +127,11 @@ case ":$PATH:" in
       bash) if [ "$os" = Darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
       *) rc="$HOME/.profile" ;;
     esac
-    if ! grep -qs '# gapir PATH' "$rc"; then
+    if grep -qs '# gapir PATH' "$rc"; then
+      say "PATH $rc da sozlangan. Yangi terminal oching, keyin:  gapir \"Assalomu alaykum\""
+    else
       printf '\nexport PATH="%s:$PATH"  # gapir PATH\n' "$BIN" >> "$rc"
+      say "PATH'ga qo'shildi ($rc). Yangi terminal oching, keyin:  gapir \"Assalomu alaykum\""
     fi
-    say "PATH'ga qo'shildi ($rc). Yangi terminal oching, keyin:  gapir \"Assalomu alaykum\""
     ;;
 esac
