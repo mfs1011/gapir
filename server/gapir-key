@@ -1,0 +1,25 @@
+#!/bin/sh
+# gapir-key — manage gapir API keys (/etc/gapir-api/keys; the server re-reads it, no restart).
+#   gapir-key Ism        new key for Ism (prints it)
+#   gapir-key -l         list names
+#   gapir-key -d Ism     remove Ism's key
+set -eu
+F=/etc/gapir-api/keys
+usage() { echo "ishlatish: gapir-key Ism | gapir-key -l | gapir-key -d Ism" >&2; exit 2; }
+valid() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_.-]{1,40}$' || { echo "ism faqat harf, raqam, _ . - bo'lsin" >&2; exit 2; }; }
+has() { sudo awk -v n="$1" '$1 == n {f=1} END {exit !f}' "$F"; }
+case "${1:-}" in
+  ""|-h|--help) usage ;;
+  -l) sudo awk '!/^#/ && NF == 2 {print $1}' "$F" ;;
+  -d)
+    [ $# -eq 2 ] || usage; valid "$2"
+    has "$2" || { echo "$2 topilmadi" >&2; exit 1; }
+    sudo sed -i "/^$2 /d" "$F"; echo "$2 kaliti o'chirildi" ;;
+  -*) usage ;;
+  *)
+    [ $# -eq 1 ] || usage; valid "$1"
+    has "$1" && { echo "$1 uchun kalit allaqachon bor (yangisi uchun avval: gapir-key -d $1)" >&2; exit 1; }
+    K=$(head -c 24 /dev/urandom | base64 | tr -d '+/=\n')
+    echo "$1 $K" | sudo tee -a "$F" >/dev/null
+    echo "$K" ;;
+esac
