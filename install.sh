@@ -6,7 +6,8 @@
 #   ... | sh -s -- --large        also install the large model (1.1 GB)
 #   ... | sh -s -- --uninstall    remove gapir
 #
-# Env: GAPIR_VERSION=v0.2.0 (default: latest release), GAPIR_PREFIX, GAPIR_BIN, GAPIR_REPO
+# Env: GAPIR_VERSION=v0.2.0 (default: latest release), GAPIR_FORCE=1 (reinstall same version),
+#      GAPIR_PREFIX, GAPIR_BIN, GAPIR_REPO
 set -eu
 
 REPO=${GAPIR_REPO:-mfs1011/gapir}
@@ -61,36 +62,59 @@ verify() {  # verify FILE SHA256SUMS
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-say "==> gapir ($PLAT) yuklanmoqda..."
-# shellcheck disable=SC2086  # empty GAPIR_VERSION means "latest"
-gh release download ${GAPIR_VERSION:-} --repo "$REPO" --pattern "gapir-*-$PLAT.tar.gz" --pattern SHA256SUMS --dir "$TMP" ||
-  fail "yuklab bo'lmadi. $REPO repoga kirish huquqingiz bormi?"
-ARCHIVE=$(ls "$TMP"/gapir-*-"$PLAT".tar.gz | head -n 1)
-verify "$ARCHIVE" "$TMP/SHA256SUMS"
-tar -xzf "$ARCHIVE" -C "$TMP"
-SRC=$(ls -d "$TMP"/gapir-*-"$PLAT" | head -n 1)/gapir
+# Which release? GAPIR_VERSION, else the latest one.
+TAG=${GAPIR_VERSION:-}
+if [ -z "$TAG" ]; then
+  TAG=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null) ||
+    fail "release topilmadi. $REPO repoga kirish huquqingiz bormi?"
+fi
+INSTALLED=""
+if [ -x "$PREFIX/bin/gapir" ]; then INSTALLED=$("$PREFIX/bin/gapir" --version 2>/dev/null | sed 's/^gapir //'); fi
 
-say "==> $PREFIX ga o'rnatilmoqda"
-stop_daemon
-mkdir -p "$(dirname "$PREFIX")" "$BIN"
-rm -rf "$PREFIX.new" "$PREFIX.old"
-cp -R "$SRC" "$PREFIX.new"
-if [ -d "$PREFIX/models/large" ]; then mv "$PREFIX/models/large" "$PREFIX.new/models/large"; fi
-if [ -d "$PREFIX" ]; then mv "$PREFIX" "$PREFIX.old"; fi
-mv "$PREFIX.new" "$PREFIX"
-rm -rf "$PREFIX.old"
+if [ "$INSTALLED" = "${TAG#v}" ] && [ "${GAPIR_FORCE:-0}" != 1 ]; then
+  say "==> gapir $INSTALLED allaqachon eng oxirgi versiya"
+else
+  say "==> gapir $TAG ($PLAT) yuklanmoqda..."
+  gh release download "$TAG" --repo "$REPO" --pattern "gapir-*-$PLAT.tar.gz" --pattern SHA256SUMS --dir "$TMP" ||
+    fail "yuklab bo'lmadi. $REPO repoga kirish huquqingiz bormi?"
+  ARCHIVE=$(ls "$TMP"/gapir-*-"$PLAT".tar.gz | head -n 1)
+  verify "$ARCHIVE" "$TMP/SHA256SUMS"
+  tar -xzf "$ARCHIVE" -C "$TMP"
+  SRC=$(ls -d "$TMP"/gapir-*-"$PLAT" | head -n 1)/gapir
 
+  say "==> $PREFIX ga o'rnatilmoqda"
+  stop_daemon
+  mkdir -p "$(dirname "$PREFIX")"
+  rm -rf "$PREFIX.new" "$PREFIX.old"
+  cp -R "$SRC" "$PREFIX.new"
+  if [ -d "$PREFIX/models/large" ]; then mv "$PREFIX/models/large" "$PREFIX.new/models/large"; fi
+  if [ -d "$PREFIX" ]; then mv "$PREFIX" "$PREFIX.old"; fi
+  mv "$PREFIX.new" "$PREFIX"
+  rm -rf "$PREFIX.old"
+  if [ "$os" = Darwin ]; then xattr -dr com.apple.quarantine "$PREFIX" 2>/dev/null || true; fi
+fi
+mkdir -p "$BIN"
+ln -sf "$PREFIX/bin/gapir" "$BIN/gapir"
+
+# Large model last, and never fatal: the edge install above is already complete and usable.
 if [ "$LARGE" = 1 ] && [ ! -d "$PREFIX/models/large" ]; then
   say "==> large model yuklanmoqda (1.1 GB)..."
   mkdir -p "$TMP/m"
-  gh release download "$MODELS_TAG" --repo "$REPO" --pattern gapir-model-large.tar.gz --pattern SHA256SUMS --dir "$TMP/m" ||
-    fail "large modelni yuklab bo'lmadi"
-  verify "$TMP/m/gapir-model-large.tar.gz" "$TMP/m/SHA256SUMS"
-  tar -xzf "$TMP/m/gapir-model-large.tar.gz" -C "$PREFIX"
+  ok=0
+  for try in 1 2 3; do
+    if gh release download "$MODELS_TAG" --repo "$REPO" --pattern gapir-model-large.tar.gz --pattern SHA256SUMS \
+         --dir "$TMP/m" --clobber; then ok=1; break; fi
+    say "    yuklash uzildi, qayta urinish ($try/3)..."
+    sleep 3
+  done
+  if [ "$ok" = 1 ]; then
+    verify "$TMP/m/gapir-model-large.tar.gz" "$TMP/m/SHA256SUMS"
+    tar -xzf "$TMP/m/gapir-model-large.tar.gz" -C "$PREFIX"
+  else
+    say "DIQQAT: large modelni yuklab bo'lmadi (internet?). gapir edge model bilan ishlaydi."
+    say "        Keyinroq qayta urinib ko'ring: ... | sh -s -- --large"
+  fi
 fi
-
-if [ "$os" = Darwin ]; then xattr -dr com.apple.quarantine "$PREFIX" 2>/dev/null || true; fi
-ln -sf "$PREFIX/bin/gapir" "$BIN/gapir"
 
 say "==> $("$BIN/gapir" --version) o'rnatildi"
 if [ -d "$PREFIX/models/large" ]; then say "    modellar: edge, large"; else say "    modellar: edge  (large uchun: ... | sh -s -- --large)"; fi

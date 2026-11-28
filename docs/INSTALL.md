@@ -33,7 +33,7 @@ gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/inst
 gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/install.sh | sh
 ```
 
-Yangilash: shu buyruqni qayta ishga tushiring.
+Yangilash: `gapir --update` (yoki o'rnatish buyrug'ini qayta ishga tushiring). Eng oxirgi versiya o'rnatilgan bo'lsa, hech narsa yuklanmaydi.
 
 **Large model** (sifatliroq, +1.1 GB):
 - Windows: `$env:GAPIR_LARGE=1` ni yozing, keyin o'rnatish buyrug'ini qayta bering
@@ -53,6 +53,7 @@ gapir -o javob.wav "Faylga yozish"
 gapir -L "Sifatli ovoz"                    # large model (o'rnatilgan bo'lsa)
 gapir -l                                   # rol va ohanglar
 gapir -h                                   # yordam
+gapir --update                             # yangilash
 ```
 
 Birinchi chaqiruvda model bir necha soniya yuklanadi. Keyin fonda turadi va javob deyarli darhol keladi.

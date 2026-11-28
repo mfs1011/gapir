@@ -71,3 +71,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --title "gapir ${GITHUB_REF_NAME#v}" \
             --notes-file docs/INSTALL.md --latest
+
+  test-install:
+    needs: release
+    uses: ./.github/workflows/test-install.yml
+    with:
+      from: v0.2.0

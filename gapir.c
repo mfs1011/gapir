@@ -47,6 +47,9 @@
 #ifndef GAPIR_VERSION
 #define GAPIR_VERSION "dev"
 #endif
+#ifndef GAPIR_REPO
+#define GAPIR_REPO "mfs1011/gapir"  // private GitHub repo that holds releases and installers
+#endif
 #define RATE 24000
 #define PREBUF_FRAMES (RATE / 8)  // 125 ms before playback starts
 #define START_TIMEOUT_S 120       // first start on Windows can be slow (antivirus scans python)
@@ -310,6 +313,48 @@ static int daemon_ctl(const char *cmd) {  // "ping" or "stop"
     return 0;
 }
 
+// gapir --update: run the repo's installer for this OS against the current install folder.
+// The installer stops the daemon, skips the download when already up to date, keeps models/large.
+static int self_update(void) {
+    char py[2200];
+    snprintf(py, sizeof py, "%s" SEP "python", base_dir);
+    if (!exists(py)) die("bu dev nusxa (%s): yangilash uchun git pull && make", base_dir);
+    const char *repo = getenv("GAPIR_REPO") ? getenv("GAPIR_REPO") : GAPIR_REPO;
+#ifdef _WIN32
+    wchar_t *wbase = W(base_dir), *wrepo = W(repo);
+    SetEnvironmentVariableW(L"GAPIR_PREFIX", wbase);
+    SetEnvironmentVariableW(L"GAPIR_REPO", wrepo);
+    // gh output is captured first, so a failed download is not piped into iex as an empty script.
+    wchar_t cmd[] =
+        L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \""
+        L"$s = gh api -H 'Accept: application/vnd.github.raw' \\\"repos/$env:GAPIR_REPO/contents/install.ps1\\\"; "
+        L"if ($LASTEXITCODE -ne 0) { Write-Host 'gapir: o''rnatuvchini yuklab bo''lmadi (gh auth login?)'; exit 1 }; "
+        L"$s | Out-String | iex\"";
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        die("%s", "powershell ishga tushmadi");
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    free(wbase), free(wrepo);
+    return (int)code;
+#else
+    setenv("GAPIR_PREFIX", base_dir, 1);
+    setenv("GAPIR_REPO", repo, 1);
+    execlp("sh", "sh", "-c",
+           "s=$(gh api -H 'Accept: application/vnd.github.raw' \"repos/$GAPIR_REPO/contents/install.sh\") || "
+           "{ echo \"gapir: o'rnatuvchini yuklab bo'lmadi (gh o'rnatilganmi? gh auth login?)\" >&2; exit 1; }; "
+           "printf '%s\\n' \"$s\" | sh",
+           (char *)NULL);
+    die("%s", "sh ishga tushmadi");
+    return 1;
+#endif
+}
+
 // ---------- playback (miniaudio) ----------
 static ma_device dev;
 static ma_mutex mtx;
@@ -482,6 +527,7 @@ static void usage(void) {
         "  -l, --list            barcha rol va ohanglar\n"
         "      --status          daemon ishlayaptimi\n"
         "      --stop            daemonni to'xtatadi\n"
+        "      --update          eng oxirgi versiyaga yangilash (gh kerak)\n"
         "      --version         versiya\n\n"
         "Misollar:\n"
         "  gapir Salom dunyo\n"
@@ -526,7 +572,8 @@ int main(int argc, char **argv) {
         {"manner", required_argument, NULL, 'm'}, {"seed", required_argument, NULL, 's'},
         {"out", required_argument, NULL, 'o'}, {"large", no_argument, NULL, 'L'},
         {"list", no_argument, NULL, 'l'}, {"version", no_argument, NULL, 3}, {"help", no_argument, NULL, 'h'},
-        {"status", no_argument, NULL, 1}, {"stop", no_argument, NULL, 2}, {NULL, 0, NULL, 0}};
+        {"status", no_argument, NULL, 1}, {"stop", no_argument, NULL, 2}, {"update", no_argument, NULL, 4},
+        {NULL, 0, NULL, 0}};
     opterr = 0;  // our own Uzbek messages
     int c;
     while ((c = getopt_long(argc, argv, "v:r:m:s:o:Llh", longopts, NULL)) != -1) {
@@ -542,6 +589,7 @@ int main(int argc, char **argv) {
             case 1: return daemon_ctl("ping");
             case 2: return daemon_ctl("stop");
             case 3: puts("gapir " GAPIR_VERSION); return 0;
+            case 4: return self_update();
             default:
                 if (optopt && strchr("vrmso", optopt)) fprintf(stderr, "gapir: -%c qiymat talab qiladi\n", optopt);
                 else fprintf(stderr, "gapir: noma'lum opsiya: %s\n", argv[optind - 1]);

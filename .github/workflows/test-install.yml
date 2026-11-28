@@ -1,0 +1,101 @@
+name: test-install
+
+# End-to-end test of the one-command installers against published releases, on real
+# Windows / macOS / Linux runners: install an older release, upgrade to the latest,
+# `gapir --update` (no-op and forced), synthesize, uninstall.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: older release to upgrade from
+        default: v0.2.0
+  workflow_call:
+    inputs:
+      from:
+        type: string
+        default: v0.2.0
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAPIR_REPO: ${{ github.repository }}
+      FROM: ${{ inputs.from }}
+    steps:
+      - name: install older release
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | GAPIR_VERSION=$FROM sh
+          ~/.local/bin/gapir --version
+      - name: upgrade to latest with the same command
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | sh
+          ~/.local/bin/gapir --version
+      - name: gapir --update (already latest)
+        run: ~/.local/bin/gapir --update | tee out.txt && grep -q "allaqachon" out.txt
+      - name: gapir --update (forced reinstall)
+        run: GAPIR_FORCE=1 ~/.local/bin/gapir --update
+      - name: synthesize
+        run: |
+          ~/.local/bin/gapir -o t.wav "O'rnatish sinovi muvaffaqiyatli."
+          test "$(wc -c < t.wav)" -gt 20000
+          ~/.local/bin/gapir --stop
+      - name: uninstall
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | sh -s -- --uninstall
+          test ! -e ~/.local/share/gapir
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: powershell   # Windows PowerShell 5.1: what a fresh Windows has
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAPIR_REPO: ${{ github.repository }}
+      FROM: ${{ inputs.from }}
+    steps:
+      - name: install older release
+        run: |
+          $env:GAPIR_VERSION = $env:FROM
+          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --version
+      - name: upgrade to latest with the same command
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --version
+      - name: user PATH contains gapir
+        run: |
+          $p = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($p -split ';') -notcontains "$env:LOCALAPPDATA\Programs\gapir\bin") { throw "PATH'da yo'q: $p" }
+      - name: gapir --update (already latest)
+        run: |
+          $out = & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --update | Out-String
+          $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'allaqachon') { throw 'update no-op failed' }
+      - name: gapir --update (forced; replaces the running gapir.exe)
+        run: |
+          $env:GAPIR_FORCE = '1'
+          & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --update
+          if ($LASTEXITCODE -ne 0) { throw "forced update failed: $LASTEXITCODE" }
+          & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --version
+      - name: synthesize
+        run: |
+          $g = "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe"
+          & $g -o t.wav "O'rnatish sinovi muvaffaqiyatli."
+          if ((Get-Item t.wav).Length -lt 20000) { throw 'audio too small' }
+          & $g -o "o'zbek fayl.wav" "Salom"
+          if (-not (Test-Path "o'zbek fayl.wav")) { throw 'utf-8 path failed' }
+          & $g --stop
+      - name: uninstall
+        run: |
+          $env:GAPIR_UNINSTALL = '1'
+          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          if (Test-Path "$env:LOCALAPPDATA\Programs\gapir") { throw 'not removed' }
