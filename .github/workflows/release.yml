@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - plat: macos-arm64
-            runner: macos-14
+            runner: macos-15
           - plat: windows-x64
             runner: windows-2022
           - plat: linux-x64

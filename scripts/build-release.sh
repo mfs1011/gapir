@@ -53,12 +53,19 @@ tar -xzf "$CACHE/$PY_TARBALL" -C "$STAGE/gapir"          # -> gapir/python/
 if [[ $PLAT == windows-* ]]; then PY="$STAGE/gapir/python/python.exe"; else PY="$STAGE/gapir/python/bin/python3"; fi
 
 echo "==> Python paketlari (locks/$PLAT.txt, hash bilan)"
-PIP=(--quiet --disable-pip-version-check --require-hashes --only-binary=:all: --no-deps)
+PIP=(--quiet --disable-pip-version-check --no-warn-script-location --require-hashes --only-binary=:all: --no-deps)
 [[ -n ${GAPIR_WHEELS:-} ]] && PIP+=(--no-index --find-links "$(native "$GAPIR_WHEELS")")
 "$PY" -m pip install "${PIP[@]}" -r "$(native "$ROOT/locks/$PLAT.txt")"
 "$PY" -m pip uninstall --quiet -y pip
 find "$STAGE/gapir/python" -maxdepth 3 -type d \( -name tkinter -o -name idlelib -o -name turtledemo -o -name ensurepip \) -prune -exec rm -rf {} +
-rm -rf "$STAGE/gapir/python/tcl" "$STAGE/gapir/python/lib/tcl"* "$STAGE/gapir/python/lib/tk"* "$STAGE/gapir/python/lib/itcl"* "$STAGE/gapir/python/lib/thread"*
+# Tcl/Tk runtime (tkinter is gone). Exact versioned names only: Windows and macOS file systems are
+# case-insensitive, and a loose "lib/thread*" once matched the stdlib's Lib/threading.py on Windows.
+rm -rf "$STAGE/gapir/python/Scripts"  # pip console-script launchers, unused
+if [[ $PLAT == windows-* ]]; then
+  rm -rf "$STAGE/gapir/python/tcl"
+else
+  rm -rf "$STAGE/gapir/python/lib"/{tcl8,tk8,itcl4,thread2}*
+fi
 "$PY" -I -c 'import os; os.environ["HF_HUB_OFFLINE"]="1"; import gapiring, onnxruntime, numpy, soundfile; print("   ok: onnxruntime", onnxruntime.__version__)'
 
 echo "==> edge model"
