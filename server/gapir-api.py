@@ -110,6 +110,14 @@ def latin(text: str) -> str:
     return "".join(out)
 
 
+TAG = re.compile(r"\[([A-Za-z ]{1,20})\]")
+
+
+def tags_lower(text: str) -> str:
+    """[LAUGH] -> [laugh]: the normaliser only knows lowercase tags and spells others out."""
+    return TAG.sub(lambda m: "[" + m.group(1).lower() + "]", text)
+
+
 def sentences(text: str):
     for line in text.splitlines():
         for s in re.split(r"(?<=[.!?…])\s+", line.strip()):
@@ -159,7 +167,7 @@ def synthesize(req: dict) -> bytes:
         raise BadRequest(f"text juda uzun ({len(text)} > {MAX_CHARS} belgi)")
     kw = options(req)
     name = req.get("model", "edge")
-    parts = list(sentences(latin(text)))
+    parts = list(sentences(tags_lower(latin(text))))
     with _lock:
         tts = model(name)
         chunks = [np.asarray(a, np.float32) for s in parts for a in tts.stream(s, **kw)]

@@ -84,6 +84,14 @@ def latin(text: str) -> str:
     return "".join(out)
 
 
+TAG = re.compile(r"\[([A-Za-z ]{1,20})\]")
+
+
+def tags_lower(text: str) -> str:
+    """[LAUGH] -> [laugh]: the normaliser only knows lowercase tags and spells others out."""
+    return TAG.sub(lambda m: "[" + m.group(1).lower() + "]", text)
+
+
 def sentences(text: str):
     for line in text.splitlines():
         for s in re.split(r"(?<=[.!?…])\s+", line.strip()):
@@ -131,7 +139,7 @@ def handle(conn: socket.socket) -> None:
             conn.sendall(b"\0")
             conn.close()
             bye()
-        text = latin(body.decode("utf-8", "replace"))
+        text = tags_lower(latin(body.decode("utf-8", "replace")))
         try:
             with _lock:
                 tts = model(opts.get("model", "edge"))
