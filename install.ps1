@@ -1,7 +1,7 @@
 # gapir installer for Windows (x64; ARM64 Windows runs it through x64 emulation).
-# Needs the GitHub CLI logged in to an account with access to the (private) repo:
+# Needs nothing extra (curl.exe ships with Windows 10 1803+):
 #
-#   gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/install.ps1 | Out-String | iex
+#   irm https://raw.githubusercontent.com/mfs1011/gapir/main/install.ps1 | iex
 #
 # Large model too (1.1 GB):  $env:GAPIR_LARGE=1; <same command>
 # Remove gapir:              $env:GAPIR_UNINSTALL=1; <same command>
@@ -52,11 +52,17 @@
     }
 
     if (-not [Environment]::Is64BitOperatingSystem) { Fail '64-bit Windows kerak' }
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        Fail 'GitHub CLI (gh) kerak. O''rnatish: winget install --id GitHub.cli   keyin: gh auth login'
+    if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { Fail 'curl.exe topilmadi (Windows 10 1803+ kerak)' }
+
+    # Release files into $dir. Returns $true on success.
+    function Get-Release([string]$tag, [string]$dir, [string[]]$names) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        foreach ($n in $names) {
+            curl.exe -fL --retry 3 --progress-bar -o (Join-Path $dir $n) "https://github.com/$Repo/releases/download/$tag/$n"
+            if ($LASTEXITCODE -ne 0) { return $false }
+        }
+        return $true
     }
-    gh auth status 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail 'avval GitHub''ga kiring: gh auth login' }
 
     $exe = Join-Path $BinDir 'gapir.exe'
     $large = Join-Path $Prefix 'models\large'
@@ -65,8 +71,10 @@
     # Which release? GAPIR_VERSION, else the latest one.
     $tag = $env:GAPIR_VERSION
     if (-not $tag) {
-        $tag = gh release view --repo $Repo --json tagName --jq .tagName
-        if ($LASTEXITCODE -ne 0 -or -not $tag) { Fail "release topilmadi. $Repo repoga kirish huquqingiz bormi?" }
+        # .../releases/latest redirects to .../releases/tag/<tag> (no API rate limit).
+        $url = curl.exe -fsSLI -o NUL -w '%{url_effective}' "https://github.com/$Repo/releases/latest"
+        if ($LASTEXITCODE -ne 0 -or -not $url) { Fail 'release topilmadi (internet bormi?)' }
+        $tag = ($url -split '/')[-1]
     }
     $installed = if (Test-Path $exe) { (& $exe --version) -replace '^gapir ', '' } else { '' }
     $upToDate = ($installed -eq $tag.TrimStart('v')) -and ($env:GAPIR_FORCE -ne '1')
@@ -78,8 +86,8 @@
             Write-Host "==> gapir $installed allaqachon eng oxirgi versiya"
         } else {
             Write-Host "==> gapir $tag (windows-x64) yuklanmoqda..."
-            gh release download $tag --repo $Repo --pattern 'gapir-*-windows-x64.zip' --pattern 'SHA256SUMS' --dir $tmp
-            if ($LASTEXITCODE -ne 0) { Fail "yuklab bo'lmadi. $Repo repoga kirish huquqingiz bormi?" }
+            $names = @("gapir-$($tag.TrimStart('v'))-windows-x64.zip", 'SHA256SUMS')
+            if (-not (Get-Release $tag $tmp $names)) { Fail "yuklab bo'lmadi (internet bormi? versiya: $tag)" }
             $zip = Get-ChildItem $tmp -Filter 'gapir-*-windows-x64.zip' | Select-Object -First 1
             Test-Sum $zip.FullName (Join-Path $tmp 'SHA256SUMS')
             tar.exe -xf $zip.FullName -C $tmp
@@ -106,8 +114,7 @@
             $m = Join-Path $tmp 'm'
             $ok = $false
             foreach ($try in 1..3) {
-                gh release download $ModelsTag --repo $Repo --pattern 'gapir-model-large.tar.gz' --pattern 'SHA256SUMS' --dir $m --clobber
-                if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+                if (Get-Release $ModelsTag $m @('gapir-model-large.tar.gz', 'SHA256SUMS')) { $ok = $true; break }
                 Write-Host "    yuklash uzildi, qayta urinish ($try/3)..."
                 Start-Sleep -Seconds 3
             }

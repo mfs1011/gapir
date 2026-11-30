@@ -9,29 +9,19 @@ Internetsiz ishlaydi, API kalit kerak emas. Model bilan birga o'rnatiladi.
 | Linux x64 va arm64 (Ubuntu 20.04+, Debian 10+, Oracle/RHEL 8+) | ✅ |
 | Intel Mac | ❌ (onnxruntime chiqmaydi) |
 
-## 1. GitHub CLI o'rnatish va kirish (bir marta)
-
-Repo yopiq, shuning uchun GitHub hisobingizga repo egasi kirish huquqi bergan bo'lishi kerak.
-
-| Tizim | Buyruq |
-|---|---|
-| Windows | `winget install --id GitHub.cli` |
-| macOS | `brew install gh` |
-| Linux | https://github.com/cli/cli/blob/trunk/docs/install_linux.md |
-
-Keyin: `gh auth login`
-
-## 2. gapir'ni o'rnatish (bitta buyruq)
-
-**Windows** (PowerShell):
-```powershell
-gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/install.ps1 | Out-String | iex
-```
+## O'rnatish (bitta buyruq)
 
 **macOS / Linux** (terminal):
 ```bash
-gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mfs1011/gapir/main/install.sh | sh
 ```
+
+**Windows** (PowerShell):
+```powershell
+irm https://raw.githubusercontent.com/mfs1011/gapir/main/install.ps1 | iex
+```
+
+Boshqa hech narsa kerak emas: GitHub hisobi ham, `gh` ham shart emas.
 
 Yangilash: `gapir --update` (yoki o'rnatish buyrug'ini qayta ishga tushiring). Eng oxirgi versiya o'rnatilgan bo'lsa, hech narsa yuklanmaydi.
 
@@ -43,7 +33,7 @@ Yangilash: `gapir --update` (yoki o'rnatish buyrug'ini qayta ishga tushiring). E
 - Windows: `$env:GAPIR_UNINSTALL=1` ni yozing, keyin o'rnatish buyrug'ini qayta bering
 - macOS/Linux: `... | sh -s -- --uninstall`
 
-## 3. Ishlatish
+## Ishlatish
 
 ```bash
 gapir "Assalomu alaykum!"                  # darhol ovoz chiqaradi

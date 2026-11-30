@@ -26,17 +26,16 @@ jobs:
         runner: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.runner }}
     env:
-      GH_TOKEN: ${{ github.token }}
       GAPIR_REPO: ${{ github.repository }}
       FROM: ${{ inputs.from }}
     steps:
       - name: install older release
         run: |
-          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | GAPIR_VERSION=$FROM sh
+          curl -fsSL "https://raw.githubusercontent.com/$GAPIR_REPO/$GITHUB_SHA/install.sh" | GAPIR_VERSION=$FROM sh
           ~/.local/bin/gapir --version
       - name: upgrade to latest with the same command
         run: |
-          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | sh
+          curl -fsSL "https://raw.githubusercontent.com/$GAPIR_REPO/$GITHUB_SHA/install.sh" | sh
           ~/.local/bin/gapir --version
       - name: gapir --update (already latest)
         run: ~/.local/bin/gapir --update | tee out.txt && grep -q "allaqachon" out.txt
@@ -49,7 +48,7 @@ jobs:
           ~/.local/bin/gapir --stop
       - name: uninstall
         run: |
-          gh api -H "Accept: application/vnd.github.raw" "repos/$GAPIR_REPO/contents/install.sh" | sh -s -- --uninstall
+          curl -fsSL "https://raw.githubusercontent.com/$GAPIR_REPO/$GITHUB_SHA/install.sh" | sh -s -- --uninstall
           test ! -e ~/.local/share/gapir
 
   windows:
@@ -58,18 +57,17 @@ jobs:
       run:
         shell: powershell   # Windows PowerShell 5.1: what a fresh Windows has
     env:
-      GH_TOKEN: ${{ github.token }}
       GAPIR_REPO: ${{ github.repository }}
       FROM: ${{ inputs.from }}
     steps:
       - name: install older release
         run: |
           $env:GAPIR_VERSION = $env:FROM
-          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          curl.exe -fsSL "https://raw.githubusercontent.com/$env:GAPIR_REPO/$env:GITHUB_SHA/install.ps1" | Out-String | iex
           & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --version
       - name: upgrade to latest with the same command
         run: |
-          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          curl.exe -fsSL "https://raw.githubusercontent.com/$env:GAPIR_REPO/$env:GITHUB_SHA/install.ps1" | Out-String | iex
           & "$env:LOCALAPPDATA\Programs\gapir\bin\gapir.exe" --version
       - name: user PATH contains gapir
         run: |
@@ -97,5 +95,5 @@ jobs:
       - name: uninstall
         run: |
           $env:GAPIR_UNINSTALL = '1'
-          gh api -H "Accept: application/vnd.github.raw" "repos/$env:GAPIR_REPO/contents/install.ps1" | Out-String | iex
+          curl.exe -fsSL "https://raw.githubusercontent.com/$env:GAPIR_REPO/$env:GITHUB_SHA/install.ps1" | Out-String | iex
           if (Test-Path "$env:LOCALAPPDATA\Programs\gapir") { throw 'not removed' }

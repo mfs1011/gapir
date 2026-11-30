@@ -1,8 +1,7 @@
 #!/bin/sh
-# gapir installer for macOS (Apple Silicon) and Linux (x64, arm64). Needs the GitHub CLI
-# logged in to an account with access to the (private) repo:
+# gapir installer for macOS (Apple Silicon) and Linux (x64, arm64). Needs only curl:
 #
-#   gh api -H "Accept: application/vnd.github.raw" repos/mfs1011/gapir/contents/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/mfs1011/gapir/main/install.sh | sh
 #   ... | sh -s -- --large        also install the large model (1.1 GB)
 #   ... | sh -s -- --uninstall    remove gapir
 #
@@ -45,8 +44,16 @@ case "$os-$arch" in
   Linux-aarch64 | Linux-arm64) PLAT=linux-arm64 ;;
   *) fail "bu tizim qo'llab-quvvatlanmaydi: $os $arch" ;;
 esac
-command -v gh >/dev/null 2>&1 || fail "GitHub CLI (gh) kerak: https://cli.github.com"
-gh auth status >/dev/null 2>&1 || fail "avval GitHub'ga kiring: gh auth login"
+command -v curl >/dev/null 2>&1 || fail "curl kerak (masalan: sudo apt install curl)"
+
+# get TAG DIR NAME...: release files into DIR.
+get() {
+  tag=$1 dir=$2
+  shift 2
+  for n in "$@"; do
+    curl -fL --retry 3 --progress-bar -o "$dir/$n" "https://github.com/$REPO/releases/download/$tag/$n" || return 1
+  done
+}
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -65,8 +72,10 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 # Which release? GAPIR_VERSION, else the latest one.
 TAG=${GAPIR_VERSION:-}
 if [ -z "$TAG" ]; then
-  TAG=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null) ||
-    fail "release topilmadi. $REPO repoga kirish huquqingiz bormi?"
+  # .../releases/latest redirects to .../releases/tag/<tag> (no API rate limit).
+  TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") ||
+    fail "release topilmadi (internet bormi?)"
+  TAG=${TAG##*/}
 fi
 INSTALLED=""
 if [ -x "$PREFIX/bin/gapir" ]; then INSTALLED=$("$PREFIX/bin/gapir" --version 2>/dev/null | sed 's/^gapir //'); fi
@@ -75,8 +84,7 @@ if [ "$INSTALLED" = "${TAG#v}" ] && [ "${GAPIR_FORCE:-0}" != 1 ]; then
   say "==> gapir $INSTALLED allaqachon eng oxirgi versiya"
 else
   say "==> gapir $TAG ($PLAT) yuklanmoqda..."
-  gh release download "$TAG" --repo "$REPO" --pattern "gapir-*-$PLAT.tar.gz" --pattern SHA256SUMS --dir "$TMP" ||
-    fail "yuklab bo'lmadi. $REPO repoga kirish huquqingiz bormi?"
+  get "$TAG" "$TMP" "gapir-${TAG#v}-$PLAT.tar.gz" SHA256SUMS || fail "yuklab bo'lmadi (internet bormi? versiya: $TAG)"
   ARCHIVE=$(ls "$TMP"/gapir-*-"$PLAT".tar.gz | head -n 1)
   verify "$ARCHIVE" "$TMP/SHA256SUMS"
   tar -xzf "$ARCHIVE" -C "$TMP"
@@ -102,8 +110,7 @@ if [ "$LARGE" = 1 ] && [ ! -d "$PREFIX/models/large" ]; then
   mkdir -p "$TMP/m"
   ok=0
   for try in 1 2 3; do
-    if gh release download "$MODELS_TAG" --repo "$REPO" --pattern gapir-model-large.tar.gz --pattern SHA256SUMS \
-         --dir "$TMP/m" --clobber; then ok=1; break; fi
+    if get "$MODELS_TAG" "$TMP/m" gapir-model-large.tar.gz SHA256SUMS; then ok=1; break; fi
     say "    yuklash uzildi, qayta urinish ($try/3)..."
     sleep 3
   done

@@ -1,5 +1,18 @@
 # gapir — terminal uchun offline o'zbekcha TTS
 
+## O'rnatish
+```bash
+# macOS (Apple Silicon) / Linux
+curl -fsSL https://raw.githubusercontent.com/mfs1011/gapir/main/install.sh | sh
+```
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/mfs1011/gapir/main/install.ps1 | iex
+```
+Large model ham: `... | sh -s -- --large`. Yangilash: `gapir --update`. Batafsil: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Ishlatish
+
 ```bash
 gapir "Assalomu alaykum!"                      # darhol ovoz chiqaradi
 gapir -v m1 -r operator -m calm "Matn"          # erkak ovoz, operator, xotirjam

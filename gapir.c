@@ -324,11 +324,11 @@ static int self_update(void) {
     wchar_t *wbase = W(base_dir), *wrepo = W(repo);
     SetEnvironmentVariableW(L"GAPIR_PREFIX", wbase);
     SetEnvironmentVariableW(L"GAPIR_REPO", wrepo);
-    // gh output is captured first, so a failed download is not piped into iex as an empty script.
+    // The script is fetched first, so a failed download is not piped into iex as an empty script.
     wchar_t cmd[] =
         L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \""
-        L"$s = gh api -H 'Accept: application/vnd.github.raw' \\\"repos/$env:GAPIR_REPO/contents/install.ps1\\\"; "
-        L"if ($LASTEXITCODE -ne 0) { Write-Host 'gapir: o''rnatuvchini yuklab bo''lmadi (gh auth login?)'; exit 1 }; "
+        L"$s = curl.exe -fsSL \\\"https://raw.githubusercontent.com/$env:GAPIR_REPO/main/install.ps1\\\"; "
+        L"if ($LASTEXITCODE -ne 0) { Write-Host 'gapir: o''rnatuvchini yuklab bo''lmadi (internet?)'; exit 1 }; "
         L"$s | Out-String | iex\"";
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -346,8 +346,8 @@ static int self_update(void) {
     setenv("GAPIR_PREFIX", base_dir, 1);
     setenv("GAPIR_REPO", repo, 1);
     execlp("sh", "sh", "-c",
-           "s=$(gh api -H 'Accept: application/vnd.github.raw' \"repos/$GAPIR_REPO/contents/install.sh\") || "
-           "{ echo \"gapir: o'rnatuvchini yuklab bo'lmadi (gh o'rnatilganmi? gh auth login?)\" >&2; exit 1; }; "
+           "s=$(curl -fsSL \"https://raw.githubusercontent.com/$GAPIR_REPO/main/install.sh\") || "
+           "{ echo \"gapir: o'rnatuvchini yuklab bo'lmadi (internet?)\" >&2; exit 1; }; "
            "printf '%s\\n' \"$s\" | sh",
            (char *)NULL);
     die("%s", "sh ishga tushmadi");
@@ -527,7 +527,7 @@ static void usage(void) {
         "  -l, --list            barcha rol va ohanglar\n"
         "      --status          daemon ishlayaptimi\n"
         "      --stop            daemonni to'xtatadi\n"
-        "      --update          eng oxirgi versiyaga yangilash (gh kerak)\n"
+        "      --update          eng oxirgi versiyaga yangilash\n"
         "      --version         versiya\n\n"
         "Misollar:\n"
         "  gapir Salom dunyo\n"
