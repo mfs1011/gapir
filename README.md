@@ -9,7 +9,21 @@ curl -fsSL https://raw.githubusercontent.com/mfs1011/gapir/main/install.sh | sh
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/mfs1011/gapir/main/install.ps1 | iex
 ```
-Large model ham: `... | sh -s -- --large`. Yangilash: `gapir --update`. Batafsil: [docs/INSTALL.md](docs/INSTALL.md).
+Bu oddiy (edge) model bilan o'rnatadi: tez, kichik (~100 MB).
+
+### Large model (sifatliroq, +1.1 GB)
+Xohlagan paytda keyin qo'shiladi: o'sha buyruqning oxiriga `--large` yozing.
+```bash
+curl -fsSL https://raw.githubusercontent.com/mfs1011/gapir/main/install.sh | sh -s -- --large
+```
+```powershell
+$env:GAPIR_LARGE=1; irm https://raw.githubusercontent.com/mfs1011/gapir/main/install.ps1 | iex
+```
+gapir qaytadan yuklanmaydi, faqat model qo'shiladi; oxirida `modellar: edge, large` chiqadi.
+Ishlatish: `gapir -L "Matn"`. Large ~1.5 GB RAM oladi va sekinroq: ovoz yozish, audiokitob kabi
+sifat muhim ishlar uchun. Boshidanoq ikkalasini o'rnatish ham mumkin (birinchi buyruqning o'zi `--large` bilan).
+
+Yangilash: `gapir --update` (large saqlanib qoladi). Batafsil: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Ishlatish
 
